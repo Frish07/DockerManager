@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -14,7 +15,14 @@ import (
 //go:embed web/*
 var assets embed.FS
 
+var runDesktop func()
+
 func main() {
+	if runDesktop != nil && len(os.Args) == 1 {
+		runDesktop()
+		return
+	}
+	flag.Bool("web", false, "start the local web panel")
 	addr := flag.String("addr", "127.0.0.1:3000", "HTTP listen address")
 	host := flag.String("host", "", "additional allowed HTTP host (for a private reverse proxy)")
 	flag.Parse()

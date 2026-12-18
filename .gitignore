@@ -1,2 +1,4 @@
 /dockermanager
 /dockermanager.exe
+/dist/
+/.ci-bin/

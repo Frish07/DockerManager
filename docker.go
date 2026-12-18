@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -75,9 +74,12 @@ type manager struct {
 func containerName(id string) string { return "dm-" + id }
 func imageName(id string) string     { return "dockermanager/app:" + id }
 
+var configureDockerProcess = func(*exec.Cmd) {}
+
 func docker(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.WaitDelay = 2 * time.Second
+	configureDockerProcess(cmd)
 	return cmd
 }
 
@@ -106,7 +108,7 @@ func fail(w http.ResponseWriter, status int, message string) {
 	reply(w, status, map[string]string{"error": message})
 }
 
-func (m *manager) list(w http.ResponseWriter, r *http.Request) {
+func (m *manager) applications(ctx context.Context) ([]app, string) {
 	m.mu.Lock()
 	apps := make([]app, 0, len(m.jobs))
 	pending := make(map[string]bool, len(m.jobs))
@@ -118,7 +120,7 @@ func (m *manager) list(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	format := `{"Names":{{json .Names}},"Name":{{json (.Label "io.dockermanager.name")}},"State":{{json .State}},"Status":{{json .Status}},"Ports":{{json .Ports}}}`
 	raw, err := dockerResult(ctx, "ps", "-a", "--filter", "label="+managedLabel+"=true", "--format", format)
@@ -144,6 +146,11 @@ func (m *manager) list(w http.ResponseWriter, r *http.Request) {
 		}
 		return apps[i].Name < apps[j].Name
 	})
+	return apps, errorText
+}
+
+func (m *manager) list(w http.ResponseWriter, r *http.Request) {
+	apps, errorText := m.applications(r.Context())
 	reply(w, http.StatusOK, map[string]any{"apps": apps, "dockerError": errorText})
 }
 
@@ -179,38 +186,46 @@ func (m *manager) deploy(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if p.Port != "" {
-		port, err := strconv.Atoi(p.Port)
-		if err != nil || port < 1 || port > 65535 {
-			fail(w, http.StatusBadRequest, "укажите номер порта от 1 до 65535")
-			return
+	id, err := m.queueBuild(dir, source, p)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, errBuildQueueFull) {
+			status = http.StatusConflict
 		}
-		p.Port = strconv.Itoa(port)
+		fail(w, status, err.Error())
+		return
+	}
+	queued = true
+	reply(w, http.StatusAccepted, map[string]string{"id": id})
+}
+
+var errBuildQueueFull = errors.New("дождитесь сборки или удалите завершившиеся ошибкой задачи")
+
+// queueBuild owns the staging directory after a successful return.
+func (m *manager) queueBuild(dir, source string, p project) (string, error) {
+	if err := p.validate(); err != nil {
+		return "", err
 	}
 
 	root, err := projectRoot(source)
 	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
+		return "", err
 	}
 	generated, err := dockerfile(root, p.Entrypoint)
 	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
+		return "", err
 	}
 	file := filepath.Join(root, "Dockerfile")
 	if generated != "" {
 		file = filepath.Join(dir, "Dockerfile")
 		if err := os.WriteFile(file, []byte(generated), 0600); err != nil {
-			fail(w, http.StatusInternalServerError, err.Error())
-			return
+			return "", err
 		}
 	}
 
 	var key [12]byte
 	if _, err := rand.Read(key[:]); err != nil {
-		fail(w, http.StatusInternalServerError, err.Error())
-		return
+		return "", err
 	}
 	id := hex.EncodeToString(key[:])
 	job := &buildJob{app: app{ID: id, Name: p.Name, State: "building"}}
@@ -223,14 +238,12 @@ func (m *manager) deploy(w http.ResponseWriter, r *http.Request) {
 	}
 	if active >= 4 || len(m.jobs) >= 24 {
 		m.mu.Unlock()
-		fail(w, http.StatusConflict, "дождитесь сборки или удалите завершившиеся ошибкой задачи")
-		return
+		return "", errBuildQueueFull
 	}
 	m.jobs[id] = job
 	m.mu.Unlock()
-	queued = true
 	go m.build(job, dir, root, file, p)
-	reply(w, http.StatusAccepted, map[string]string{"id": id})
+	return id, nil
 }
 
 func (m *manager) build(job *buildJob, dir, root, file string, p project) {
@@ -274,56 +287,80 @@ func (m *manager) build(job *buildJob, dir, root, file string, p project) {
 	}
 }
 
-func (m *manager) resolve(w http.ResponseWriter, r *http.Request, ctx context.Context) string {
-	id := r.PathValue("id")
+var errContainerNotFound = errors.New("контейнер не найден")
+var errBuildInProgress = errors.New("сборка ещё идёт")
+
+func containerID(ctx context.Context, id string) (string, error) {
 	if !validID.MatchString(id) {
-		fail(w, http.StatusNotFound, "контейнер не найден")
-		return ""
+		return "", errContainerNotFound
 	}
 	format := `{{if eq (index .Config.Labels "io.dockermanager.managed") "true"}}{{.Id}}{{end}}`
 	raw, err := dockerResult(ctx, "container", "inspect", "--format", format, containerName(id))
 	if err != nil {
-		fail(w, http.StatusBadGateway, err.Error())
-		return ""
+		return "", err
 	}
 	if result := strings.TrimSpace(string(raw)); result != "" {
-		return result
+		return result, nil
 	}
-	fail(w, http.StatusNotFound, "контейнер не найден")
-	return ""
+	return "", errContainerNotFound
 }
 
-func (m *manager) remove(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+func dockerFailure(w http.ResponseWriter, err error) {
+	status := http.StatusBadGateway
+	switch {
+	case errors.Is(err, errContainerNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, errBuildInProgress):
+		status = http.StatusConflict
+	}
+	fail(w, status, err.Error())
+}
+
+func (m *manager) resolve(w http.ResponseWriter, r *http.Request, ctx context.Context) string {
+	container, err := containerID(ctx, r.PathValue("id"))
+	if err != nil {
+		dockerFailure(w, err)
+	}
+	return container
+}
+
+func (m *manager) deleteApp(ctx context.Context, id string) (string, error) {
 	m.mu.Lock()
 	if job := m.jobs[id]; job != nil {
 		if job.State == "building" {
 			m.mu.Unlock()
-			fail(w, http.StatusConflict, "сборка ещё идёт")
-			return
+			return "", errBuildInProgress
 		}
 		delete(m.jobs, id)
 		m.mu.Unlock()
-		w.WriteHeader(http.StatusNoContent)
-		return
+		return "", nil
 	}
 	m.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	container := m.resolve(w, r, ctx)
-	if container == "" {
-		return
+	container, err := containerID(ctx, id)
+	if err != nil {
+		return "", err
 	}
 	if _, err := dockerResult(ctx, "rm", "-f", container); err != nil {
-		fail(w, http.StatusBadGateway, err.Error())
-		return
+		return "", err
 	}
 	if _, err := dockerResult(ctx, "image", "rm", imageName(id)); err != nil {
-		reply(w, http.StatusOK, map[string]string{"warning": "Контейнер удалён. Не удалось удалить образ. " + err.Error()})
-		return
+		return "Контейнер удалён. Не удалось удалить образ. " + err.Error(), nil
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return "", nil
+}
+
+func (m *manager) remove(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	warning, err := m.deleteApp(ctx, r.PathValue("id"))
+	if err != nil {
+		dockerFailure(w, err)
+	} else if warning != "" {
+		reply(w, http.StatusOK, map[string]string{"warning": warning})
+	} else {
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (m *manager) action(w http.ResponseWriter, r *http.Request) {

@@ -1,10 +1,25 @@
 # DockerManager
 
-Веб-панель на Go для запуска нескольких приложений в Docker. Перетащите файлы проекта, папку или ZIP, дайте приложению имя и нажмите **Собрать и запустить**.
+DockerManager запускает несколько приложений в Docker. Перетащите файлы проекта, папку или ZIP, дайте приложению имя и нажмите **Собрать и запустить**.
 
-## Запуск
+## Windows 10/11
 
-Нужны Go 1.23+ и запущенный Docker Engine или Docker Desktop с Linux-контейнерами. Команда `docker info` должна выполняться из того же терминала. Панель использует текущий Docker-контекст.
+1. Откройте свежий успешный запуск [Windows desktop в GitHub Actions](https://github.com/Frish07/DockerManager/actions/workflows/desktop.yml) и скачайте артефакт **DockerManager-windows-amd64**.
+2. Распакуйте архив и запустите `DockerManager-windows-amd64.exe`. Один файл содержит нативное окно Win32. Сборка использует стандартную библиотеку Go и системные компоненты Windows. Устанавливать Go, браузер, WebView2 или другие библиотеки для запуска панели не требуется.
+3. Запустите Docker Desktop в режиме Linux-контейнеров. Панель использует `docker.exe` из `PATH` и текущий Docker-контекст. В PowerShell команда `docker info` должна видеть запущенный сервер.
+
+Файлы и ZIP можно выбрать кнопкой или перетащить из Проводника. Папки перетаскиваются целиком. В десктопном режиме локальный HTTP-сервер не запускается.
+
+Чтобы собрать `.exe` самостоятельно на Windows с установленным Go 1.23+, выполните в PowerShell:
+
+```powershell
+$env:CGO_ENABLED = '0'
+go build -trimpath '-ldflags=-H=windowsgui' -o DockerManager-windows-amd64.exe .
+```
+
+## Веб-панель
+
+Нужны Go 1.23+ и запущенный Docker Engine или Docker Desktop с Linux-контейнерами. На Windows добавьте флаг `-web` для запуска веб-панели из исходников (`go run . -web`).
 
 ```bash
 go run .

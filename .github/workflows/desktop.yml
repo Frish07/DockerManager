@@ -1,0 +1,43 @@
+name: Windows desktop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Build and verify Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 12
+    env:
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test and build standalone executable
+        shell: pwsh
+        run: |
+          go test ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist, .ci-bin | Out-Null
+          go build -trimpath '-ldflags=-H=windowsgui' -o dist/DockerManager-windows-amd64.exe .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -trimpath -o .ci-bin/docker.exe ./testdata/docker-stub
+          exit $LASTEXITCODE
+      - name: Run executable and verify native window, logs and console
+        shell: pwsh
+        run: ./ci/windows-smoke.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DockerManager-windows-amd64
+          path: dist/DockerManager-windows-amd64.exe
+          if-no-files-found: error

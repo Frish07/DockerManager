@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -31,6 +32,37 @@ type project struct {
 	Port       string
 }
 
+func (p *project) validate() error {
+	p.Name = strings.TrimSpace(p.Name)
+	p.Entrypoint = strings.TrimSpace(p.Entrypoint)
+	p.Env = strings.ReplaceAll(p.Env, "\r\n", "\n")
+	p.Port = strings.TrimSpace(p.Port)
+	if !safeName.MatchString(p.Name) {
+		return errors.New("введите имя до 60 символов: буквы, цифры, пробелы, точки, дефисы и подчёркивания")
+	}
+	if len(p.Env) > 16<<10 || strings.ContainsAny(p.Env, "\r\x00") {
+		return errors.New("недопустимые переменные окружения")
+	}
+	for i, line := range strings.Split(p.Env, "\n") {
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		key, _, ok := strings.Cut(line, "=")
+		if !ok || !envKey.MatchString(key) {
+			return fmt.Errorf("строка %d: ожидается ИМЯ=значение", i+1)
+		}
+	}
+
+	if p.Port != "" {
+		port, err := strconv.Atoi(p.Port)
+		if err != nil || port < 1 || port > 65535 {
+			return errors.New("укажите номер порта от 1 до 65535")
+		}
+		p.Port = strconv.Itoa(port)
+	}
+	return nil
+}
+
 func readUpload(w http.ResponseWriter, r *http.Request, dir string) (project, error) {
 	var p project
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
@@ -40,25 +72,10 @@ func readUpload(w http.ResponseWriter, r *http.Request, dir string) (project, er
 	defer r.MultipartForm.RemoveAll()
 
 	p = project{
-		Name:       strings.TrimSpace(r.FormValue("name")),
-		Entrypoint: strings.TrimSpace(r.FormValue("entrypoint")),
-		Env:        strings.ReplaceAll(r.FormValue("env"), "\r\n", "\n"),
-		Port:       strings.TrimSpace(r.FormValue("port")),
-	}
-	if !safeName.MatchString(p.Name) {
-		return p, errors.New("введите имя до 60 символов: буквы, цифры, пробелы, точки, дефисы и подчёркивания")
-	}
-	if len(p.Env) > 16<<10 || strings.ContainsAny(p.Env, "\r\x00") {
-		return p, errors.New("недопустимые переменные окружения")
-	}
-	for i, line := range strings.Split(p.Env, "\n") {
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
-			continue
-		}
-		key, _, ok := strings.Cut(line, "=")
-		if !ok || !envKey.MatchString(key) {
-			return p, fmt.Errorf("строка %d: ожидается ИМЯ=значение", i+1)
-		}
+		Name:       r.FormValue("name"),
+		Entrypoint: r.FormValue("entrypoint"),
+		Env:        r.FormValue("env"),
+		Port:       r.FormValue("port"),
 	}
 
 	files, paths := r.MultipartForm.File["files"], r.MultipartForm.Value["paths"]
@@ -115,13 +132,20 @@ func validPath(name string) bool {
 		filepath.IsLocal(filepath.FromSlash(name)) && path.Clean(name) == name
 }
 
+func skipProjectEntry(name string) bool {
+	switch strings.ToLower(name) {
+	case ".git", "node_modules", "__macosx", ".ds_store", "__pycache__", ".venv", ".env":
+		return true
+	}
+	return false
+}
+
 func saveFile(dir, name string, remaining *int64, open func() (io.ReadCloser, error)) error {
 	if !validPath(name) {
 		return fmt.Errorf("недопустимый путь: %q", name)
 	}
 	for _, part := range strings.Split(name, "/") {
-		if part == ".git" || part == "node_modules" || part == "__MACOSX" || part == ".DS_Store" ||
-			part == "__pycache__" || part == ".venv" || part == ".env" {
+		if skipProjectEntry(part) {
 			return nil
 		}
 	}
