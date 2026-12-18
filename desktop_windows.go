@@ -204,7 +204,7 @@ func windowsMessage(window, msg, wparam, lparam uintptr) uintptr {
 
 func (d *desktop) addControls() error {
 	const edit = wsTabStop | esAutoHScroll
-	multiline := wsTabStop | wsVScroll | esMultiline | esAutoVScroll
+	const multiline = wsTabStop | wsVScroll | esMultiline | esAutoVScroll
 	specs := []struct {
 		id          int
 		kind, title string
