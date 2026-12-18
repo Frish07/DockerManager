@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101116">
+  <title>DockerManager</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="brand-icon" aria-hidden="true">▦</span> DockerManager</div>
+      <span class="connection" id="connection"><i></i> Проверяем Docker</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="page-title">
+      <h1>Панель приложений</h1>
+      <p>Загрузите проект и запустите его в Docker.</p>
+    </div>
+    <p class="notice" id="notice" role="status" hidden></p>
+    <div class="layout">
+      <section class="panel deploy" aria-labelledby="create-title">
+        <h2 id="create-title">Новое приложение</h2>
+        <form id="deploy">
+          <label for="name">Название</label>
+          <input id="name" name="name" placeholder="Например, Telegram-бот" maxlength="60" required>
+          <div class="drop" id="drop">
+            <span class="upload-mark" aria-hidden="true">↑</span>
+            <strong>Перетащите проект сюда</strong>
+            <span class="muted">Файлы, папка или ZIP до 64 МБ</span>
+            <div class="pickers">
+              <button type="button" class="link" id="pick-files">Выбрать файлы</button>
+              <span aria-hidden="true">·</span>
+              <button type="button" class="link" id="pick-folder">Выбрать папку</button>
+            </div>
+          </div>
+          <input type="file" id="files" multiple hidden>
+          <input type="file" id="folder" webkitdirectory multiple hidden>
+          <div id="selection" class="selection" hidden>
+            <span id="selection-text" aria-live="polite"></span>
+            <button type="button" class="link" id="clear-files">Убрать</button>
+          </div>
+          <details>
+            <summary>Параметры запуска</summary>
+            <div class="settings">
+              <label for="entrypoint">Точка входа</label>
+              <input id="entrypoint" name="entrypoint" placeholder="Автоматически, или например bot.py">
+              <label for="env">Переменные окружения</label>
+              <textarea id="env" name="env" rows="3" maxlength="16384" spellcheck="false" autocomplete="off" placeholder="BOT_TOKEN=значение"></textarea>
+              <label for="port">Порт внутри контейнера</label>
+              <input id="port" name="port" type="number" min="1" max="65535" placeholder="Например, 8000">
+            </div>
+          </details>
+          <p id="form-error" class="form-error" role="alert" hidden></p>
+          <button type="submit" class="primary" id="launch">Собрать и запустить <span aria-hidden="true">→</span></button>
+        </form>
+      </section>
+
+      <div class="workspace">
+        <section class="panel" aria-labelledby="apps-title">
+          <div class="panel-heading">
+            <h2 id="apps-title">Приложения <span class="count" id="count">0</span></h2>
+            <button type="button" class="secondary" id="refresh">Обновить</button>
+          </div>
+          <div id="apps">
+            <p class="empty">Загружаем приложения…</p>
+          </div>
+        </section>
+
+        <section class="panel terminal" aria-label="Логи и консоль">
+          <div class="panel-heading terminal-heading">
+            <div class="tabs" aria-label="Вывод контейнера">
+              <button type="button" id="logs-tab" aria-pressed="true">Логи</button>
+              <button type="button" id="console-tab" aria-pressed="false" disabled>Консоль</button>
+            </div>
+            <span class="target" id="target"></span>
+          </div>
+          <pre id="output" tabindex="0" aria-label="Вывод">Выберите приложение, чтобы увидеть его вывод.</pre>
+          <form id="console" hidden>
+            <label for="command" aria-label="Команда">$</label>
+            <input id="command" aria-label="Команда" placeholder="Введите команду, например pwd" maxlength="4000" autocomplete="off" spellcheck="false" required>
+            <button type="submit" class="secondary" id="execute">Выполнить</button>
+          </form>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
