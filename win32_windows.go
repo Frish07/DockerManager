@@ -10,10 +10,12 @@ import (
 )
 
 var (
-	user32   = syscall.NewLazyDLL("user32.dll")
-	kernel32 = syscall.NewLazyDLL("kernel32.dll")
-	shell32  = syscall.NewLazyDLL("shell32.dll")
-	comdlg32 = syscall.NewLazyDLL("comdlg32.dll")
+	kernel32        = syscall.NewLazyDLL("kernel32.dll")
+	systemDirectory = windowsSystemDirectory()
+	user32          = syscall.NewLazyDLL(filepath.Join(systemDirectory, "user32.dll"))
+	shell32         = syscall.NewLazyDLL(filepath.Join(systemDirectory, "shell32.dll"))
+	comdlg32        = syscall.NewLazyDLL(filepath.Join(systemDirectory, "comdlg32.dll"))
+	gdi32           = syscall.NewLazyDLL(filepath.Join(systemDirectory, "gdi32.dll"))
 
 	createWindow  = user32.NewProc("CreateWindowExW")
 	defWindow     = user32.NewProc("DefWindowProcW")
@@ -68,6 +70,17 @@ type winMessage struct {
 
 type minMaxInfo struct {
 	Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack point
+}
+
+func windowsSystemDirectory() string {
+	var path [syscall.MAX_PATH + 1]uint16
+	n, _, _ := kernel32.NewProc("GetSystemDirectoryW").Call(uintptr(unsafe.Pointer(&path[0])), uintptr(len(path)))
+	return syscall.UTF16ToString(path[:n])
+}
+
+func setMinimumWindowSize(info uintptr, size point) {
+	kernel32.NewProc("RtlMoveMemory").Call(info+unsafe.Offsetof(minMaxInfo{}.MinTrack),
+		uintptr(unsafe.Pointer(&size)), unsafe.Sizeof(size))
 }
 
 type openFileName struct {

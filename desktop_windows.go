@@ -139,6 +139,10 @@ func startDesktop() {
 		if int32(result) <= 0 {
 			return
 		}
+		if msg.Message == 0x0100 && msg.WParam == 0x0d && msg.Window == d.controls[idCommand] {
+			d.execute()
+			continue
+		}
 		dialog, _, _ := isDialogMessage.Call(d.window, uintptr(unsafe.Pointer(&msg)))
 		if dialog == 0 {
 			translate.Call(uintptr(unsafe.Pointer(&msg)))
@@ -150,8 +154,7 @@ func startDesktop() {
 func (d *desktop) windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 	switch msg {
 	case wmGetMinMaxInfo:
-		info := (*minMaxInfo)(unsafe.Pointer(lparam))
-		info.MinTrack = point{850, 670}
+		setMinimumWindowSize(lparam, point{850, 670})
 		return 0
 	case wmSize:
 		if len(d.controls) != 0 {
@@ -238,7 +241,7 @@ func (d *desktop) addControls() error {
 		{idDocker, "STATIC", "Проверяем Docker…", 0x4000, 0},
 		{idNotice, "STATIC", "", 0, 0},
 	}
-	d.font, _, _ = syscall.NewLazyDLL("gdi32.dll").NewProc("GetStockObject").Call(17) // DEFAULT_GUI_FONT
+	d.font, _, _ = gdi32.NewProc("GetStockObject").Call(17) // DEFAULT_GUI_FONT
 	for _, c := range specs {
 		h, _, err := createWindow.Call(c.edge, uintptr(unsafe.Pointer(winText(c.kind))),
 			uintptr(unsafe.Pointer(winText(c.title))), wsChild|wsVisible|c.style,
@@ -252,7 +255,7 @@ func (d *desktop) addControls() error {
 	for id, limit := range map[int]uintptr{idName: 60, idEntry: 1024, idPort: 5, idEnv: 16384, idCommand: 4000, idOutput: 131072} {
 		windowsMessage(d.controls[id], 0x00c5, limit, 0) // EM_SETLIMITTEXT
 	}
-	windowsMessage(d.controls[idCommand], 0x1501, uintptr(unsafe.Pointer(winText("Введите команду, например pwd"))), 0) // EM_SETCUEBANNER
+	sendMessage.Call(d.controls[idCommand], 0x1501, 0, uintptr(unsafe.Pointer(winText("Введите команду, например pwd")))) // EM_SETCUEBANNER
 	return nil
 }
 
@@ -325,8 +328,9 @@ func (d *desktop) tick() {
 				d.rendered = value
 				text := strings.ReplaceAll(strings.ReplaceAll(value, "\r\n", "\n"), "\n", "\r\n")
 				showText(d.controls[idOutput], text)
-				windowsMessage(d.controls[idOutput], 0x00b1, ^uintptr(0), ^uintptr(0)) // EM_SETSEL
-				windowsMessage(d.controls[idOutput], 0x00b7, 0, 0)                     // EM_SCROLLCARET
+				end, _, _ := getTextLength.Call(d.controls[idOutput])
+				windowsMessage(d.controls[idOutput], 0x00b1, end, end) // EM_SETSEL
+				windowsMessage(d.controls[idOutput], 0x00b7, 0, 0)     // EM_SCROLLCARET
 			}
 			return
 		}
